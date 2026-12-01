@@ -72,6 +72,11 @@ protected:
     std::chrono::nanoseconds delta_time_ns;
 
     virtual void pre_poll_overrides() {}
+
+    // Reads an update averages: instantaneous readings (amdgpu's gpu_metrics)
+    // are sampled every gpu_metrics_polling_period; a driver whose readings
+    // are counters (fdinfo's engine times) gets the same average from fewer.
+    virtual size_t samples_per_update() const { return gpu_metrics_sample_count; }
     void poll();
     void check_pids_existence();
 
