@@ -102,7 +102,7 @@ void GPU::poll() {
             if (stop_thread)
                 break;
 
-            if (samples >= gpu_metrics_sample_count)
+            if (samples >= samples_per_update())
                 continue;
 
             auto current_time = std::chrono::steady_clock::now();
@@ -162,8 +162,9 @@ void GPU::poll() {
             samples++;
 
             auto elapsed = std::chrono::steady_clock::now() - current_time;
-            if (elapsed < gpu_metrics_polling_period)
-                std::this_thread::sleep_for(gpu_metrics_polling_period - elapsed);
+            const auto period = gpu_metrics_update_period / samples_per_update();
+            if (elapsed < period)
+                std::this_thread::sleep_for(period - elapsed);
         }
 
         if (!samples || stop_thread)

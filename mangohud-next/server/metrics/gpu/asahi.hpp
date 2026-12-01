@@ -21,6 +21,12 @@ private:
 
 protected:
     void pre_poll_overrides() override;
+    // One read an update: a read of fdinfo walks every GEM object of the
+    // process (drm_show_memory_stats) and the sensors are SMC calls. Read 40
+    // times a second they took 2.7 % of Cyberpunk 2077's CPU at its CPU floor;
+    // the engine times and memory are counters, so the load over the update
+    // is the same from one read.
+    size_t samples_per_update() const override { return 1; }
 
 public:
     Asahi(
