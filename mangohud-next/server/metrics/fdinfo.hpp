@@ -15,6 +15,11 @@ private:
     std::vector<std::ifstream> fds_streams;
     std::set<std::string> client_ids;
     chrono_timer last_init;
+    // A program opens its devices as it starts (Mesa's Vulkan drivers probe the node, then open the device's own fd):
+    // the fds are looked for again a second after their set changed, backing off to 10 s while it holds.
+    std::chrono::seconds rescan_after{1};
+    // an fd closed, or its number reused, since the last look
+    bool lost = false;
     std::string card_node;
 
     std::vector<std::string> find_fds();
