@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <filesystem>
 #include <vector>
 #include <fstream>
@@ -15,32 +16,43 @@ FDInfoBase::FDInfoBase(const std::string& drm_node, const pid_t pid) : drm_node(
 
 void FDInfoBase::init()
 {
-    std::vector<std::string> fds = find_fds();
+    std::set<std::string> before = std::move(client_ids);
+    client_ids.clear();
+    fds_streams.clear();
+    fds_data.clear();
 
-    open_fds(fds);
+    open_fds(find_fds());
 
+    rescan_after = client_ids != before ? 1s : std::min<std::chrono::seconds>(rescan_after * 2, 10s);
+    lost = false;
     last_init = std::chrono::steady_clock::now();
 }
 
 void FDInfoBase::poll() {
-    auto now = std::chrono::steady_clock::now();
-    auto diff = std::chrono::duration_cast<std::chrono::seconds>(now - last_init);
-
     // some games open handles to gpus later in the game,
     // so we need to constantly re-check for new fds
-    if (diff >= 10s)
+    if (lost || std::chrono::steady_clock::now() - last_init >= rescan_after)
         init();
 
     for (size_t i = 0; i < fds_streams.size(); i++) {
         fds_streams[i].clear();
         fds_streams[i].seekg(0);
 
+        fdinfo_data data;
         for (std::string line; std::getline(fds_streams[i], line);) {
-            auto key = line.substr(0, line.find(":"));
-            auto val = line.substr(key.length() + 2);
-            // SPDLOG_TRACE("{} = {}", key, val);
-            fds_data[i][key] = val;
+            auto colon = line.find(":");
+            if (colon == std::string::npos || line.size() < colon + 2)
+                continue;
+            data[line.substr(0, colon)] = line.substr(colon + 2);
         }
+
+        // a closed fd's fdinfo reads nothing, a reused number's another client: its last values stay until the
+        // next poll looks again
+        if (data["drm-client-id"] != fds_data[i]["drm-client-id"]) {
+            lost = true;
+            continue;
+        }
+        fds_data[i] = std::move(data);
     }
 }
 
@@ -115,7 +127,8 @@ void FDInfoBase::open_fds(const std::vector<std::string>& fds) {
             client_ids.insert(val);
 
             fds_streams.push_back(std::move(file));
-            fds_data.push_back({});
+            fds_data.push_back({{key, val}});
+            break;
         }
     }
 
