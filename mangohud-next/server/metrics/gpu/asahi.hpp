@@ -17,7 +17,9 @@ private:
         { "cpu_temp", "temp\\d+_input", "CPU Temperature" }
     };
 
-    std::map<pid_t, uint64_t> previous_gpu_times;
+    // each process's fragment and compute time at the last update, by DRM client: the fds the HUD reads change as a
+    // program opens and closes its devices, and a client's time counts from its second read
+    std::map<pid_t, std::map<std::string, uint64_t>> previous_gpu_times;
 
 protected:
     void pre_poll_overrides() override;

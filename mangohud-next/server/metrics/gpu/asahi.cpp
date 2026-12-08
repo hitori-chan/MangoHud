@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #include "asahi.hpp"
 #include <cmath>
+#include <cstdlib>
 #include <mutex>
 
 Asahi::Asahi(
@@ -25,24 +26,44 @@ int Asahi::get_apu_cpu_temp() {
 }
 
 int Asahi::get_process_load(pid_t pid) {
-    uint64_t* previous_gpu_time = &previous_gpu_times[pid];
+    std::map<std::string, uint64_t> now;
+    uint64_t delta_gpu_time = 0;
 
-    // The vertex time overlaps the fragment time of the same frame: the fragment and compute engines alone.
-    uint64_t gpu_time_now = fdinfo.get_gpu_time(pid, "drm-engine-fragment") +
-                            fdinfo.get_gpu_time(pid, "drm-engine-compute");
+    {
+        std::lock_guard lock(fdinfo.pids_mutex);
+        const auto it = fdinfo.pids.find(pid);
+        if (it == fdinfo.pids.end()) {
+            previous_gpu_times.erase(pid);
+            return 0;
+        }
 
-    if (!*previous_gpu_time) {
-        *previous_gpu_time = gpu_time_now;
-        return 0;
+        const auto& previous = previous_gpu_times[pid];
+        for (const auto& fd : it->second.fds_data) {
+            const auto id = fd.find("drm-client-id");
+            if (id == fd.end())
+                continue;
+
+            // The vertex time overlaps the fragment time of the same frame: the fragment and compute engines alone.
+            uint64_t t = 0;
+            for (const char* key : {"drm-engine-fragment", "drm-engine-compute"}) {
+                const auto v = fd.find(key);
+                if (v != fd.end())
+                    t += std::strtoull(v->second.c_str(), nullptr, 10);
+            }
+
+            now[id->second] = t;
+            const auto p = previous.find(id->second);
+            if (p != previous.end() && t >= p->second)
+                delta_gpu_time += t - p->second;
+        }
     }
 
-    float delta_gpu_time = gpu_time_now - *previous_gpu_time;
-    float result = delta_gpu_time / delta_time_ns.count() * 100;
+    previous_gpu_times[pid] = std::move(now);
+
+    float result = static_cast<float>(delta_gpu_time) / delta_time_ns.count() * 100;
 
     if (result > 100.f)
         result = 100.f;
-
-    *previous_gpu_time = gpu_time_now;
 
     return std::round(result);
 }
