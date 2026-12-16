@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #include "asahi.hpp"
+#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <mutex>
@@ -10,10 +11,12 @@ Asahi::Asahi(
 ) : GPU(drm_node, pci_dev, vendor_id, device_id, "gpu-asahi"), FDInfo(drm_node) {
     hwmon.base_dir = hwmon.find_hwmon_dir_by_name("macsmc_hwmon");
     hwmon.setup(sensors, drm_node);
+    energy_hwmon.setup(energy_sensors, drm_node);
 }
 
 void Asahi::pre_poll_overrides() {
     hwmon.poll_sensors();
+    energy_hwmon.poll_sensors();
     fdinfo.poll_all();
 }
 
@@ -23,6 +26,22 @@ int Asahi::get_temperature() {
 
 int Asahi::get_apu_cpu_temp() {
     return std::round(hwmon.get_sensor_value("cpu_temp") / 1000.f);
+}
+
+// W over the last update, from the energy's uJ
+float Asahi::get_power_usage() {
+    if (!energy_hwmon.is_open("energy"))
+        return 0.f;
+
+    uint64_t energy = energy_hwmon.get_sensor_value("energy");
+    uint64_t previous = previous_energy;
+    previous_energy = energy;
+
+    auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(delta_time_ns).count();
+    if (!previous || energy < previous || ms <= 0)
+        return 0.f;
+
+    return (energy - previous) / 1000.f / ms;
 }
 
 int Asahi::get_process_load(pid_t pid) {
